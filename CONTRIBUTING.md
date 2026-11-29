@@ -60,6 +60,16 @@ git blame to ignore these commits you can execute the following.
 git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
+## Pull request titles
+
+A type prefix is optional. Both `Document database setup` and
+`doc: document database setup` are descriptive pull request titles.
+Individual commits do not need a type prefix. When squash-merging, maintainers can edit
+the final commit subject to describe the change.
+
+For release-note pull requests, keep `Release notes for <version>` in the title,
+with that capitalization, so the release workflow can find it.
+
 ## Creating Commits And Writing Commit Messages
 
 Follow these guidelines when creating public commits and writing commit messages.

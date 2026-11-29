@@ -17,7 +17,8 @@ ThisBuild / versionScheme := Some(VersionScheme.SemVerSpec)
 sourceDistName := "apache-pekko-persistence-jdbc"
 sourceDistIncubating := false
 
-val mimaCompareVersion = "1.0.0"
+// MiMa filters for changes made after 2.0.0 go in core/src/main/mima-filters/2.1.x.backwards.excludes (or a later 2.x directory)
+val mimaCompareVersion = "2.0.0"
 
 ThisBuild / reproducibleBuildsCheckResolver := Resolver.ApacheMavenStagingRepo
 

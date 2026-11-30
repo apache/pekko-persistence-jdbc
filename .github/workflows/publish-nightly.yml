@@ -32,7 +32,7 @@ jobs:
 
       - name: Publish Jars to Apache Maven Repository
         run: |-
-          sbt +publish
+          sbt -Dpekko.scala2.optimizer=true +publish
         env:
           NEXUS_USER: ${{ secrets.NEXUS_USER }}
           NEXUS_PW: ${{ secrets.NEXUS_PW }}

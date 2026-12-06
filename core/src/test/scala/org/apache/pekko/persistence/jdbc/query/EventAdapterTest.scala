@@ -18,8 +18,13 @@ import scala.concurrent.duration._
 
 import org.apache.pekko
 import pekko.pattern.ask
+import pekko.persistence.jdbc.query.JournalSequenceActor.{ GetMaxOrderingId, MaxOrderingId }
+import pekko.persistence.jdbc.query.scaladsl.JdbcReadJournal
 import pekko.persistence.journal.{ EventSeq, ReadEventAdapter, Tagged, WriteEventAdapter }
-import pekko.persistence.query.{ EventEnvelope, NoOffset, Sequence }
+import pekko.persistence.query.{ EventEnvelope, NoOffset, PersistenceQuery, Sequence }
+import pekko.stream.scaladsl.Sink
+
+import com.typesafe.config.ConfigValueFactory
 
 object EventAdapterTest {
   case class Event(value: String) {
@@ -42,6 +47,15 @@ object EventAdapterTest {
         case e: EventAdapted => EventSeq.single(e.restored)
         case _               => EventSeq.single(event)
       }
+  }
+
+  class PagingReadEventAdapter extends TestReadEventAdapter {
+    override def fromJournal(event: Any, manifest: String): EventSeq = event match {
+      case EventAdapted("fail")   => throw new IllegalArgumentException("read adapter rejected the row")
+      case EventAdapted("drop")   => EventSeq.empty
+      case EventAdapted("expand") => EventSeq(EventRestored("first"), EventRestored("second"))
+      case other                  => super.fromJournal(other, manifest)
+    }
   }
 
   class TestWriteEventAdapter extends WriteEventAdapter {
@@ -196,3 +210,72 @@ abstract class EventAdapterTest(config: String) extends QueryTestSpec(config) {
 }
 
 class H2ScalaEventAdapterTest extends EventAdapterTest("h2-application.conf") with H2Cleaner
+
+abstract class TagQueryAdapterPagingTest(rangeFactor: Int)
+    extends QueryTestSpec(
+      "h2-application.conf",
+      Map(
+        "jdbc-read-journal.max-buffer-size" -> ConfigValueFactory.fromAnyRef(2),
+        "jdbc-read-journal.events-by-tag-buffer-sizes-per-query" -> ConfigValueFactory.fromAnyRef(rangeFactor),
+        "jdbc-journal.event-adapters.test-read-event-adapter" -> ConfigValueFactory.fromAnyRef(
+          classOf[EventAdapterTest.PagingReadEventAdapter].getName)))
+    with H2Cleaner {
+  import EventAdapterTest._
+
+  private def withTaggedRows(values: String*)(
+      check: JdbcReadJournal => Unit): Unit = withActorSystem { implicit system =>
+    val journal = PersistenceQuery(system).readJournalFor[JdbcReadJournal](JdbcReadJournal.Identifier)
+    withTestActors(replyToMessages = true) { (actor, _, _) =>
+      values.foreach { value => (actor ? TaggedEvent(Event(value), "paged")).futureValue }
+      // Make the first query see all commits, rather than testing the sequence actor's polling schedule.
+      eventually {
+        (journal.journalSequenceActor ? GetMaxOrderingId).futureValue shouldBe MaxOrderingId(values.size.toLong)
+      }
+      check(journal)
+    }
+  }
+
+  it should "read past a full page that expands into more envelopes than the SQL limit" in {
+    withTaggedRows("expand", "keep", "end") { journal =>
+      implicit val system = journal.system
+      val events = journal.currentEventsByTag("paged", NoOffset).runWith(Sink.seq).futureValue
+      events.map(e => (e.offset, e.event)) shouldBe Seq(
+        Sequence(1) -> EventRestored("first"),
+        Sequence(1) -> EventRestored("second"),
+        Sequence(2) -> EventRestored("keep"),
+        Sequence(3) -> EventRestored("end"))
+    }
+  }
+
+  it should "read past a full page dropped by the adapter in a current tag query" in {
+    withTaggedRows("drop", "drop", "third", "fourth", "fifth") { journal =>
+      implicit val system = journal.system
+      val events = journal.currentEventsByTag("paged", NoOffset).runWith(Sink.seq).futureValue
+      events.map(e => (e.offset, e.event)) shouldBe Seq(
+        Sequence(3) -> EventRestored("third"),
+        Sequence(4) -> EventRestored("fourth"),
+        Sequence(5) -> EventRestored("fifth"))
+    }
+  }
+
+  it should "fail a tag page before emitting its first envelope when a later row cannot be adapted" in {
+    withTaggedRows("keep", "fail") { journal =>
+      implicit val system = journal.system
+      val failure = journal.currentEventsByTag("paged", NoOffset).runWith(Sink.head).failed.futureValue
+      failure shouldBe a[IllegalArgumentException]
+      failure.getMessage shouldBe "read adapter rejected the row"
+    }
+  }
+
+  it should "not skip existing rows in a live tag query when the adapter drops the first page" in {
+    withTaggedRows("drop", "drop", "third", "fourth", "fifth") { journal =>
+      implicit val system = journal.system
+      val event =
+        journal.eventsByTag("paged", NoOffset).completionTimeout(ExpectNextTimeout).runWith(Sink.head).futureValue
+      (event.offset, event.event) shouldBe (Sequence(3), EventRestored("third"))
+    }
+  }
+}
+
+class H2TagQueryAdapterPagingTest extends TagQueryAdapterPagingTest(rangeFactor = 0)
+class H2LimitedTagQueryAdapterPagingTest extends TagQueryAdapterPagingTest(rangeFactor = 2)

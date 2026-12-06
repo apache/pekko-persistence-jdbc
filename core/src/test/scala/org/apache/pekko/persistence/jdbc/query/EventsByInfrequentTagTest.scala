@@ -56,9 +56,7 @@ abstract class EventsByInfrequentTagTest(config: String) extends QueryTestSpec(c
           }
           journalOps.withEventsByTag()(often, NoOffset) { tp =>
             tp.request(Int.MaxValue)
-            (0 until 100).foreach { i =>
-              tp.expectNextPF { case EventEnvelope(Sequence(i), _, _, _) => }
-            }
+            tp.expectNextN(100).map(_.offset) shouldBe (1L to 100L).map(Sequence.apply)
             tp.cancel()
             tp.expectNoMessage(NoMsgTime)
           }
@@ -71,6 +69,12 @@ abstract class EventsByInfrequentTagTest(config: String) extends QueryTestSpec(c
 
             tp.cancel()
             tp.expectNoMessage(NoMsgTime)
+          }
+
+          journalOps.withCurrentEventsByTag()(notOften, NoOffset) { tp =>
+            tp.request(4)
+            tp.expectNextN(3).map(_.offset) shouldBe Seq(Sequence(1), Sequence(41), Sequence(81))
+            tp.expectComplete()
           }
         }
 

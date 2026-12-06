@@ -21,6 +21,16 @@
 * If you are using a newer version of Akka Persistence JDBC, it might be best to compare your table definitions with the Pekko table definitions of the version of Pekko Persistence JDBC that you intend to migrate to. It is possible that Akka have added changes that are not compatible with what Pekko supports.
 * The [Pekko Migration Guide](https://pekko.apache.org/docs/pekko/1.0/project/migration-guides.html) is a good summary of the changes that you need to make when switching from Akka to Pekko.
 
+## Upgrading a file-backed H2 database
+
+H2 is primarily supported for testing. If you have a database file from H2 1.x, back it up first. Do not open the
+original file in place with H2 2.x. Export it with `SCRIPT` using the old H2 version, then import the SQL into a fresh
+H2 2.x database with `RUNSCRIPT`. See the [H2 migration guide](https://www.h2database.com/html/migration-to-v2.html#upgrade)
+for details, including when to use `FROM_1X`.
+
+This converts the H2 file format, not the persistence plugin's schema. Apply any required schema changes separately.
+New and in-memory test databases do not need this file upgrade.
+
 ## Migrating to 1.2.x
 
 It is recommended that you read the section about DB Schema Changes in the @ref[1.2.0 Release Notes](release-notes/releases-1.2.md).

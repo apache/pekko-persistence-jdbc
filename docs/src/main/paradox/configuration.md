@@ -41,6 +41,8 @@ Configure `slick`:
 @@@ note
 
 Please note that the H2 database is not recommended to be used as a production database, and support for H2 is primarily for testing purposes.
+You can rerun the H2 create script against a database that already uses this schema without dropping its tables or data.
+The script does not migrate older schemas.
 
 @@@
 

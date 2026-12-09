@@ -23,7 +23,11 @@
 
 ## Upgrading a file-backed H2 database
 
-H2 is primarily supported for testing. If you have a database file from H2 1.x, back it up first. Do not open the
+H2 is primarily supported for testing. Every Pekko Persistence JDBC release has been built and tested against H2 2.x,
+so this section only applies if your database file was created with an H2 1.x driver, for example in an older
+Akka Persistence JDBC setup.
+
+If you have a database file from H2 1.x, back it up first. Do not open the
 original file in place with H2 2.x. Export it with `SCRIPT` using the old H2 version, then import the SQL into a fresh
 H2 2.x database with `RUNSCRIPT`. See the [H2 migration guide](https://www.h2database.com/html/migration-to-v2.html#upgrade)
 for details, including when to use `FROM_1X`.

@@ -43,10 +43,13 @@ class JournalGeneratedKeysSpec extends AnyWordSpec with Matchers {
     JournalPekkoSerializationRow(0L, false, "pid", sequenceNr, "writer", 0L, "", Array[Byte](1), 1, "", None, None,
       None)
 
-  // Observe requests for generated keys at the JDBC boundary; all SQL still runs against a real H2 connection.
+  // Observe requests for generated keys and tag-table statements at the JDBC boundary; all SQL still runs against a
+  // real H2 connection.
   private final class CountingSource extends JdbcDataSource {
     private val requests = new AtomicInteger
+    private val tagStatementCount = new AtomicInteger
     def keyRequests: Int = requests.get()
+    def tagStatements: Int = tagStatementCount.get()
 
     override val maxConnections: Option[Int] = None
     override def close(): Unit = ()
@@ -56,6 +59,9 @@ class JournalGeneratedKeysSpec extends AnyWordSpec with Matchers {
       val api = classOf[Connection]
       api.cast(Proxy.newProxyInstance(api.getClassLoader, Array(api),
         (_, method, args) => {
+          if (method.getName == "prepareStatement" && args(0).toString.contains("event_tag")) {
+            val _ = tagStatementCount.incrementAndGet()
+          }
           if (method.getName == "prepareStatement" && args.length == 2) {
             val requestsKeys = args(1) match {
               case names: Array[String]    => names.nonEmpty
@@ -73,7 +79,7 @@ class JournalGeneratedKeysSpec extends AnyWordSpec with Matchers {
 
   for (legacyTagKey <- List(true, false)) {
     s"Journal writes with legacy-tag-key=$legacyTagKey" should {
-      "skip generated keys for untagged batches and keep mixed-batch tags on the correct event" in {
+      "skip generated keys and tag statements for untagged batches and keep mixed-batch tags on the correct event" in {
         val defaults = ConfigFactory.load().getConfig("jdbc-journal")
         val config = if (legacyTagKey) defaults
         else ConfigFactory.parseString("tables.event_tag.legacy-tag-key = false").withFallback(defaults)
@@ -85,19 +91,23 @@ class JournalGeneratedKeysSpec extends AnyWordSpec with Matchers {
             emptyResult <- queries.writeJournalRows(Seq.empty)
             untaggedResult <- queries.writeJournalRows(Seq(row(12) -> Set.empty[String], row(11) -> Set.empty[String]))
             afterUntagged = source.keyRequests
+            tagStatementsAfterUntagged = source.tagStatements
             mixedResult <-
               queries.writeJournalRows(Seq(row(14) -> Set("blue"), row(13) -> Set.empty[String], row(15) -> Set("red")))
             afterMixed = source.keyRequests
+            tagStatementsAfterMixed = source.tagStatements
             events <- sql"""select "sequence_number", "ordering" from "event_journal" order by 1""".as[
               (Long, Long)]
             tags <- sql"""select "sequence_number", "tag", "event_id" from "event_tag" order by 1""".as[
               (Long, String, Option[Long])]
-          } yield ((emptyResult, untaggedResult, mixedResult), afterUntagged, afterMixed, events, tags)
+          } yield ((emptyResult, untaggedResult, mixedResult), afterUntagged, afterMixed,
+            (tagStatementsAfterUntagged, tagStatementsAfterMixed), events, tags)
 
-          val (results, afterUntagged, afterMixed, events, tags) =
+          val (results, afterUntagged, afterMixed, tagStatements, events, tags) =
             Await.result(db.run(writes.transactionally), 10.seconds)
-          if (legacyTagKey) results shouldBe ((Some(0), Some(0), Some(2)))
-          else results shouldBe (((), (), Some(2)))
+          // An untagged batch has nothing to write to the tag table; only the mixed batch may touch it.
+          tagStatements shouldBe ((0, 1))
+          results shouldBe (((), (), Some(2)))
           afterUntagged shouldBe 0
           (afterMixed > afterUntagged) shouldBe legacyTagKey
           events.map(_._1) shouldBe (11L to 15L)

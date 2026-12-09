@@ -107,7 +107,8 @@ class JournalGeneratedKeysSpec extends AnyWordSpec with Matchers {
             Await.result(db.run(writes.transactionally), 10.seconds)
           // An untagged batch has nothing to write to the tag table; only the mixed batch may touch it.
           tagStatements shouldBe ((0, 1))
-          results shouldBe (((), (), Some(2)))
+          if (legacyTagKey) results shouldBe ((Some(0), Some(0), Some(2)))
+          else results shouldBe (((), (), Some(2)))
           afterUntagged shouldBe 0
           (afterMixed > afterUntagged) shouldBe legacyTagKey
           events.map(_._1) shouldBe (11L to 15L)

@@ -54,6 +54,8 @@ class JournalQueries(
           tags.map(t => TagRow(None, Some(e.persistenceId), Some(e.sequenceNumber), t))
         }
         TagTableC ++= tagInserts.flatten
+      // no tags in legacy mode: keep the result of the legacy tag insert without preparing a statement for it
+      case None if tagTableCfg.legacyTagKey => DBIO.successful(Some(0))
       // no tags, nothing more to do
       case None => DBIO.successful(())
       // legacy primary key

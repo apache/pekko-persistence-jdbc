@@ -40,23 +40,22 @@ class JournalQueries(
 
   def writeJournalRows(xs: Seq[(JournalPekkoSerializationRow, Set[String])])(implicit ec: ExecutionContext) = {
     val sorted = xs.sortBy(_._1.sequenceNumber)
-    val (events, tags) = sorted.unzip
+    val hasTags = sorted.exists(_._2.nonEmpty)
+    val events = sorted.map(_._1)
 
-    def insertEvents(rows: Seq[JournalPekkoSerializationRow]): DBIO[Option[Seq[Long]]] =
-      tagTableCfg.legacyTagKey match {
-        case true =>
-          (insertAndReturn ++= rows).map(e => Some(e))
-        case false =>
-          (JournalTableC ++= rows).map(_ => None)
-      }
+    val insertEvents: DBIO[Option[Seq[Long]]] =
+      if (hasTags && tagTableCfg.legacyTagKey) (insertAndReturn ++= events).map(Some(_))
+      else (JournalTableC ++= events).map(_ => None)
 
-    insertEvents(events).flatMap {
+    insertEvents.flatMap {
       // write optimized tags
-      case None if tags.exists(_.nonEmpty) =>
+      case None if hasTags =>
         val tagInserts = sorted.map { case (e, tags) =>
           tags.map(t => TagRow(None, Some(e.persistenceId), Some(e.sequenceNumber), t))
         }
         TagTableC ++= tagInserts.flatten
+      // Preserve the result of the legacy tag insert even when no generated event keys are needed.
+      case None if tagTableCfg.legacyTagKey => TagTableC ++= Seq.empty[TagRow]
       // no tags, nothing more to do
       case None => DBIO.successful(())
       // legacy primary key

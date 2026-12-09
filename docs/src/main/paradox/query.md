@@ -70,3 +70,7 @@ Scala
 
 Java
 :  @@snip[snip](/core/src/test/java/org/apache/pekko/persistence/jdbc/JavadslSnippets.java) { #events-by-tag }
+
+A read event adapter can drop a stored event or emit more than one event from it. Both tag queries
+continue from the stored journal row even if nothing is emitted. Envelopes produced from the same row
+share its offset, so process all of them before saving that offset for resumption.

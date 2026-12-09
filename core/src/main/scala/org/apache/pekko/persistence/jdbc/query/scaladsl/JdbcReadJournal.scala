@@ -34,7 +34,7 @@ import pekko.persistence.query.scaladsl._
 import pekko.persistence.query.{ EventEnvelope, Offset, Sequence }
 import pekko.persistence.{ Persistence, PersistentRepr }
 import pekko.serialization.{ Serialization, SerializationExtension }
-import pekko.stream.scaladsl.{ Sink, Source }
+import pekko.stream.scaladsl.Source
 import pekko.stream.{ Materializer, SystemMaterializer }
 import pekko.util.Timeout
 
@@ -204,19 +204,31 @@ class JdbcReadJournal(config: Config, configPath: String)(implicit val system: E
   override def currentEventsByTag(tag: String, offset: Offset): Source[EventEnvelope, NotUsed] =
     currentEventsByTag(tag, offset.value)
 
-  private def currentJournalEventsByTag(
-      tag: String,
-      offset: Long,
-      max: Long,
-      latestOrdering: MaxOrderingId): Source[EventEnvelope, NotUsed] = {
-    if (latestOrdering.maxOrdering < offset) Source.empty
-    else {
-      readJournalDao.eventsByTag(tag, offset, latestOrdering.maxOrdering, max).mapAsync(1)(Future.fromTry).mapConcat {
-        case (repr, _, ordering) =>
-          adaptEvents(repr).map(r =>
-            EventEnvelope(Sequence(ordering), r.persistenceId, r.sequenceNr, r.payload, r.timestamp, r.metadata))
+  // One accumulator per query. The SQL limit counts stored rows, not events emitted by a read adapter.
+  private final class TagPage(from: Long) {
+    var rowCount = 0
+    var maxOrdering = from
+    val envelopes = Vector.newBuilder[EventEnvelope]
+
+    def append(adapted: Seq[PersistentRepr], ordering: Long): TagPage = {
+      adapted.foreach { r =>
+        envelopes +=
+          EventEnvelope(Sequence(ordering), r.persistenceId, r.sequenceNr, r.payload, r.timestamp, r.metadata)
       }
+      rowCount += 1
+      maxOrdering = math.max(maxOrdering, ordering)
+      this
     }
+  }
+
+  private def readTagPage(tag: String, from: Long, max: Long, latestOrdering: MaxOrderingId): Future[TagPage] = {
+    val page = new TagPage(from)
+    if (latestOrdering.maxOrdering < from) Future.successful(page)
+    else
+      readJournalDao
+        .eventsByTag(tag, from, latestOrdering.maxOrdering, max)
+        .mapAsync(1)(Future.fromTry)
+        .runFold(page) { case (acc, (repr, _, ordering)) => acc.append(adaptEvents(repr), ordering) }
   }
 
   /**
@@ -253,33 +265,25 @@ class JdbcReadJournal(config: Config, configPath: String)(implicit val system: E
           for {
             queryUntil <- journalSequenceActor.ask(GetMaxOrderingId).mapTo[MaxOrderingId]
             loopMaxOrderingId = getLoopMaxOrderingId(from, queryUntil)
-            xs <- currentJournalEventsByTag(tag, from, batchSize, loopMaxOrderingId).runWith(Sink.seq)
+            page <- readTagPage(tag, from, batchSize, loopMaxOrderingId)
           } yield {
-            // continue if query over entire journal was fewer than full batch or if we are limiting
-            // the query through eventsByTagBufferSizesPerQuery and didn't reach the last 'ordering' yet
-            val hasMoreEvents = (xs.size == batchSize) || (loopMaxOrderingId.maxOrdering < queryUntil.maxOrdering)
+            val hasMoreEvents = page.rowCount == batchSize || loopMaxOrderingId.maxOrdering < queryUntil.maxOrdering
             val nextControl: FlowControl =
               terminateAfterOffset match {
                 // we may stop if target is behind queryUntil and we don't have more events to fetch
                 case Some(target) if !hasMoreEvents && target <= queryUntil.maxOrdering => Stop
                 // We may also stop if we have found an event with an offset >= target
-                case Some(target) if xs.exists(_.offset.value >= target) => Stop
+                case Some(target) if page.rowCount != 0 && page.maxOrdering >= target => Stop
 
                 // otherwise, disregarding if Some or None, we must decide how to continue
                 case _ =>
                   if (hasMoreEvents) Continue else ContinueDelayed
               }
 
-            val nextStartingOffset = if (xs.isEmpty) {
-              /* If no events matched the tag between `from` and `maxOrdering` then there is no need to execute the exact
-               * same query again. We can continue querying from `maxOrdering`, which will save some load on the db.
-               * (Note: we may never return a value smaller than `from`, otherwise we might return duplicate events) */
-              math.max(from, loopMaxOrderingId.maxOrdering)
-            } else {
-              // Continue querying from the largest offset
-              xs.map(_.offset.value).max
-            }
-            Some(((nextStartingOffset, nextControl), xs))
+            // Only a page with no matching rows lets us advance directly to the end of the scanned window.
+            val nextStartingOffset =
+              if (page.rowCount == 0) math.max(from, loopMaxOrderingId.maxOrdering) else page.maxOrdering
+            Some(((nextStartingOffset, nextControl), page.envelopes.result()))
           }
         }
 

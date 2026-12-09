@@ -211,15 +211,14 @@ abstract class EventAdapterTest(config: String) extends QueryTestSpec(config) {
 
 class H2ScalaEventAdapterTest extends EventAdapterTest("h2-application.conf") with H2Cleaner
 
-abstract class TagQueryAdapterPagingTest(rangeFactor: Int)
+abstract class TagQueryAdapterPagingTest(config: String, rangeFactor: Int)
     extends QueryTestSpec(
-      "h2-application.conf",
+      config,
       Map(
         "jdbc-read-journal.max-buffer-size" -> ConfigValueFactory.fromAnyRef(2),
         "jdbc-read-journal.events-by-tag-buffer-sizes-per-query" -> ConfigValueFactory.fromAnyRef(rangeFactor),
         "jdbc-journal.event-adapters.test-read-event-adapter" -> ConfigValueFactory.fromAnyRef(
-          classOf[EventAdapterTest.PagingReadEventAdapter].getName)))
-    with H2Cleaner {
+          classOf[EventAdapterTest.PagingReadEventAdapter].getName))) {
   import EventAdapterTest._
 
   private def withTaggedRows(values: String*)(
@@ -277,5 +276,7 @@ abstract class TagQueryAdapterPagingTest(rangeFactor: Int)
   }
 }
 
-class H2TagQueryAdapterPagingTest extends TagQueryAdapterPagingTest(rangeFactor = 0)
-class H2LimitedTagQueryAdapterPagingTest extends TagQueryAdapterPagingTest(rangeFactor = 2)
+class H2TagQueryAdapterPagingTest extends TagQueryAdapterPagingTest("h2-application.conf", rangeFactor = 0)
+    with H2Cleaner
+class H2LimitedTagQueryAdapterPagingTest extends TagQueryAdapterPagingTest("h2-application.conf", rangeFactor = 2)
+    with H2Cleaner

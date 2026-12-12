@@ -103,19 +103,20 @@ class SqlServerEventTag20MigrationSpec extends AnyWordSpec with Matchers {
 
   private def adminConnectionSettings(): (String, String, String) = {
     val prefix = "PEKKO_SQLSERVER_MIGRATION_TEST_ADMIN_"
+    val instructions = s"Set ${prefix}URL, ${prefix}USER and ${prefix}PASSWORD for a disposable SQL Server."
     val explicit = (sys.env.get(prefix + "URL"), sys.env.get(prefix + "USER"), sys.env.get(prefix + "PASSWORD"))
     explicit match {
-      case (Some(url), Some(user), Some(password)) => (url, user, password)
-      case (None, None, None)                      =>
+      case (Some(url), Some(user), Some(password))                               => (url, user, password)
+      case (None, None, None) if !sys.env.get("GITHUB_ACTIONS").contains("true") =>
+        cancel(s"The migration test creates and drops a database. $instructions")
+      case (None, None, None) =>
         val settings = ConfigFactory.load("sqlserver-application.conf").getConfig("slick.db")
         val fixtureUrl = "jdbc:sqlserver://localhost:1433;databaseName=docker;integratedSecurity=false;encrypt=false;"
-        require(
-          sys.env.get("GITHUB_ACTIONS").contains("true") && settings.getString("url") == fixtureUrl,
-          s"Use the local CI fixture or set the $prefix URL, USER and PASSWORD variables for a disposable server")
+        require(settings.getString("url") == fixtureUrl, s"Unexpected SQL Server CI fixture. $instructions")
         val adminUrl = "jdbc:sqlserver://localhost:1433;databaseName=master;integratedSecurity=false;encrypt=false;"
         (adminUrl, "sa", settings.getString("password"))
       case _ =>
-        fail(s"Set all three $prefix URL, USER and PASSWORD variables for a disposable server")
+        fail(instructions)
     }
   }
 

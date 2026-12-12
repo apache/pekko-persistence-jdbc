@@ -14,7 +14,7 @@
 -- limitations under the License.
 
 -- Unchanged journal and tag DDL from the Pekko Persistence JDBC v1.4.0 release.
--- https://github.com/apache/pekko-persistence-jdbc/blob/e40ba9a88b5c9cc98e71dfe55b8bc84f1d9dbc0f/core/src/main/resources/schema/sqlserver/sqlserver-create-schema.sql#L1-L27
+-- https://github.com/apache/pekko-persistence-jdbc/blob/e40ba9a88b5c9cc98e71dfe55b8bc84f1d9dbc0f/core/src/main/resources/schema/sqlserver/sqlserver-create-schema.sql#L1-L28
 -- The unrelated snapshot and durable-state tables are not needed for the migration.
 
 CREATE TABLE event_journal(

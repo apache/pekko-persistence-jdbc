@@ -20,7 +20,7 @@ object Dependencies {
 
   val PekkoVersion = PekkoCoreDependency.version
 
-  val LogbackVersion = "1.6.8"
+  val LogbackVersion = "1.6.10"
 
   val SlickVersion = "3.6.1"
   val SlickDocVersion = SlickVersion

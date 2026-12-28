@@ -3,19 +3,20 @@
 -- see https://github.com/apache/pekko-persistence-jdbc/pull/386
 
 -- **************** first step ****************
--- add new column
+-- Use the journal column types before copying data, and make the columns required after the backfill.
 ALTER TABLE event_tag
-    ADD persistence_id  VARCHAR(255),
-    ADD sequence_number BIGINT;
+    ADD persistence_id  NVARCHAR(255) NULL,
+        sequence_number NUMERIC(10, 0) NULL;
 
 
 -- **************** second step ****************
--- migrate rows
-UPDATE event_tag
-SET persistence_id  = event_journal.persistence_id,
-    sequence_number = event_journal.sequence_number
+-- Compile the backfill after the new columns exist, even when the script is submitted as one batch.
+EXEC sys.sp_executesql N'
+    UPDATE event_tag
+    SET persistence_id  = event_journal.persistence_id,
+        sequence_number = event_journal.sequence_number
     FROM event_journal
-WHERE event_tag.event_id = event_journal.ordering;
+    WHERE event_tag.event_id = event_journal.ordering;';
 
 -- drop old FK constraint
 DECLARE @fkConstraintName NVARCHAR(MAX);
@@ -47,21 +48,27 @@ BEGIN
 EXEC sp_executesql @dropConstraintQuery;
 END
 
--- create new PK constraint for PK column.
-ALTER TABLE event_tag
-ALTER COLUMN persistence_id NVARCHAR(255) NOT NULL
-ALTER TABLE event_tag
-ALTER COLUMN sequence_number NUMERIC(10, 0) NOT NULL
-ALTER TABLE event_tag
-    ADD CONSTRAINT "pk_event_tag"
-        PRIMARY KEY (persistence_id, sequence_number, TAG);
+-- Compile each dependent DDL batch after the preceding schema changes, even when the file is submitted as one batch.
+EXEC sys.sp_executesql N'
+    ALTER TABLE event_tag
+        ALTER COLUMN persistence_id NVARCHAR(255) NOT NULL;
+    ALTER TABLE event_tag
+        ALTER COLUMN sequence_number NUMERIC(10, 0) NOT NULL;';
 
--- create new FK constraint for PK column.
-ALTER TABLE event_tag
-    ADD CONSTRAINT "fk_event_journal_on_pk"
-        FOREIGN KEY (persistence_id, sequence_number)
-            REFERENCES event_journal (persistence_id, sequence_number)
-            ON DELETE CASCADE;
+-- create new PK constraint
+EXEC sys.sp_executesql N'
+    ALTER TABLE event_tag
+        ADD CONSTRAINT "pk_event_tag"
+            PRIMARY KEY (persistence_id, sequence_number, TAG);';
 
--- alter the event_id to nullable, so we can skip the InsertAndReturn.
-ALTER TABLE event_tag ALTER COLUMN event_id BIGINT NULL;
+-- create new FK constraint
+EXEC sys.sp_executesql N'
+    ALTER TABLE event_tag
+        ADD CONSTRAINT "fk_event_journal_on_pk"
+            FOREIGN KEY (persistence_id, sequence_number)
+                REFERENCES event_journal (persistence_id, sequence_number)
+                ON DELETE CASCADE;';
+
+-- The old constraints are gone, so new writes can omit event_id.
+EXEC sys.sp_executesql N'
+    ALTER TABLE event_tag ALTER COLUMN event_id BIGINT NULL;';

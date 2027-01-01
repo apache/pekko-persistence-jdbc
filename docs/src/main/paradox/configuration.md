@@ -29,6 +29,18 @@ Configure `slick`:
 - The following custom slick profiles are available:
   - `org.apache.pekko.persistence.jdbc.db.MariaDBProfile$`
 
+@@@ note { title="Choosing a profile for MariaDB" }
+
+`MariaDBProfile` is recommended for MariaDB, particularly if you use Durable State. Use it with the MariaDB schema below.
+
+Existing MariaDB users can continue to use `slick.jdbc.MySQLProfile$` with the MySQL schema.
+
+The event journal and snapshot tables are equivalent in the two schemas, but Durable State global offsets are not:
+`MariaDBProfile` uses a database sequence (`durable_state_global_offset_seq`), while `MySQLProfile` uses a table
+(`durable_state_global_offset`). If you use Durable State, the profile and the schema must match.
+
+@@@
+
 ## Database Schema
 
 - @extref:[Postgres Schema](github:/core/src/main/resources/schema/postgres/postgres-create-schema.sql)
